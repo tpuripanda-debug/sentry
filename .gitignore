@@ -1,0 +1,9 @@
+.venv/
+data/*.duckdb
+data/*.parquet
+data/*.csv
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.DS_Store
