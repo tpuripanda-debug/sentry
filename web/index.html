@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Sentry | Post-Trade Surveillance</title>
+<meta name="description" content="Live demo: generate a labelled order-event dataset, run five market-abuse detectors over DuckDB, and score them against ground truth, in your browser." />
+<style>
+  :root {
+    --bg: #0b0e13; --panel: #11161d; --line: #1e2631; --text: #d7dde5; --muted: #7d8896;
+    --accent: #5aa9ff; --good: #3ecf8e; --bad: #ff6b6b; --warn: #f5b74f;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, "Segoe UI", Inter, system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 var(--sans); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px; }
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 20px; }
+  .brand { font: 600 12px var(--mono); letter-spacing: .12em; color: var(--accent); text-transform: uppercase; }
+  h1 { margin: 6px 0 4px; font-size: 26px; font-weight: 650; letter-spacing: -.01em; }
+  .sub { color: var(--muted); max-width: 660px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .src { font: 12px var(--mono); display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line); padding: 8px 12px; border-radius: 6px; color: var(--text); }
+  .src svg { width: 16px; height: 16px; fill: currentColor; }
+  .status { margin: 20px 0; font: 12px var(--mono); color: var(--muted); display: flex; align-items: center; gap: 10px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+  .dot.ok { background: var(--good); } .dot.err { background: var(--bad); }
+  .grid { display: grid; grid-template-columns: 280px 1fr; gap: 20px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 18px; }
+  .panel h2 { margin: 0 0 14px; font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  label { display: block; font: 12px var(--mono); color: var(--muted); margin: 14px 0 6px; }
+  label:first-of-type { margin-top: 0; }
+  .val { float: right; color: var(--text); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  select { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 7px; font: 13px var(--mono); }
+  button { width: 100%; margin-top: 18px; padding: 10px; border-radius: 6px; border: 1px solid var(--accent); background: rgba(90,169,255,.12); color: var(--text); font: 600 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  table { width: 100%; border-collapse: collapse; font: 13px var(--mono); }
+  th { text-align: right; color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td { text-align: right; padding: 8px; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
+  @media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi { border: 1px solid var(--line); border-radius: 6px; padding: 12px; }
+  .kpi .k { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .kpi .v { font: 600 20px var(--mono); margin-top: 4px; }
+  .stack > * + * { margin-top: 20px; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; min-width: 60px; }
+  .bar > i { display: block; height: 100%; background: var(--good); }
+  .delta { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .delta .box { border: 1px solid var(--line); border-radius: 6px; padding: 14px; }
+  .delta .big { font: 600 30px var(--mono); }
+  .delta .box.win { border-color: rgba(62,207,142,.5); }
+  .tag { font: 11px var(--mono); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
+  .empty { color: var(--muted); font: 13px var(--mono); padding: 28px 0; text-align: center; }
+  .scroll { overflow-x: auto; }
+  footer { margin-top: 40px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="brand">Sentry</div>
+      <h1>Post-Trade Surveillance &amp; Market-Abuse Detection</h1>
+      <div class="sub">Generates a synthetic order-event stream with injected, labelled abuse, loads it into DuckDB, runs five detectors built on SQL window functions and an account-linkage graph, then scores every detector against the ground truth. The full pipeline runs in your browser.</div>
+    </div>
+    <a class="src" href="https://github.com/tpuripanda-debug/sentry" target="_blank" rel="noopener">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      View source
+    </a>
+  </header>
+
+  <div class="status"><span class="dot" id="dot"></span><span id="status">Loading Python runtime (first visit downloads about 30 MB, then it is cached)...</span></div>
+
+  <div class="grid">
+    <div class="panel">
+      <h2>Inputs</h2>
+      <label>Normal orders</label>
+      <select id="orders">
+        <option value="50000">50,000 (about 110k events)</option>
+        <option value="100000" selected>100,000 (about 220k events)</option>
+        <option value="250000">250,000 (about 540k events)</option>
+      </select>
+      <label>Seed <span class="val" id="seed-v">42</span></label>
+      <input type="range" id="seed" min="1" max="100" step="1" value="42" />
+      <button id="run" disabled>Run surveillance</button>
+      <div class="note">Abuse episodes are injected into normal traffic and labelled. The detectors never see the labels; they are only used afterwards to score precision and recall. The repo's headline run uses 2.26M events.</div>
+    </div>
+
+    <div class="stack">
+      <div class="panel">
+        <h2>Run summary</h2>
+        <div class="kpis">
+          <div class="kpi"><div class="k">Events</div><div class="v" id="k-ev">-</div></div>
+          <div class="kpi"><div class="k">Abuse episodes</div><div class="v" id="k-ep">-</div></div>
+          <div class="kpi"><div class="k">Accounts</div><div class="v" id="k-acc">-</div></div>
+          <div class="kpi"><div class="k">Pipeline time</div><div class="v" id="k-t">-</div></div>
+        </div>
+        <div id="stages" class="note"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Detector scorecard (against ground truth)</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Detector</th><th>Episodes</th><th>Alerts</th><th>Caught</th><th>Missed</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
+          <tbody id="eval"><tr><td colspan="8" class="empty">Waiting for the engine</td></tr></tbody>
+        </table></div>
+      </div>
+
+      <div class="panel">
+        <h2>What the account-linkage graph adds</h2>
+        <div id="delta"><div class="empty">-</div></div>
+        <div class="note">Cross-account wash trading routes the round trip through two different accounts with the same hidden owner. A detector that only checks whether an account traded with itself cannot see it; clustering accounts by shared metadata and repeated counterparty trading can.</div>
+      </div>
+
+      <div class="panel">
+        <h2>Sample alerts</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Detector</th><th>Trader</th><th>Account</th><th>Instrument</th><th>Window</th><th>Hits</th></tr></thead>
+          <tbody id="alerts"><tr><td colspan="6" class="empty">-</td></tr></tbody>
+        </table></div>
+      </div>
+    </div>
+  </div>
+
+  <footer>Source, methodology and honest limitations: <a href="https://github.com/tpuripanda-debug/sentry">github.com/tpuripanda-debug/sentry</a>. Runtime: Pyodide (CPython on WebAssembly) with DuckDB, pandas, NumPy, networkx and scikit-learn.</footer>
+</div>
+
+<script src="https://cdn.jsdelivr.net/pyodide/v0.27.2/full/pyodide.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const pct = (x) => (x === null ? "n/a" : x.toFixed(3));
+const NAME = {
+  spoofing: "Spoofing", layering: "Layering", wash_trading: "Wash trading (single account)",
+  wash_trading_cross_account: "Wash trading (cross-account, graph)", marking_the_close: "Marking the close",
+};
+let py = null;
+
+function setStatus(text, state) { $("status").textContent = text; $("dot").className = "dot" + (state ? " " + state : ""); }
+$("seed").addEventListener("input", () => ($("seed-v").textContent = $("seed").value));
+
+async function boot() {
+  try {
+    py = await loadPyodide();
+    setStatus("Loading DuckDB, pandas, NumPy, networkx, scikit-learn...");
+    await py.loadPackage(["duckdb", "pandas", "numpy", "networkx", "scikit-learn", "pyarrow"]);
+    setStatus("Loading the sentry package...");
+    const files = await (await fetch("py/manifest.json")).json();
+    for (const f of files) {
+      const src = await (await fetch("py/" + f)).text();
+      py.FS.mkdirTree("/app/" + f.split("/").slice(0, -1).join("/"));
+      py.FS.writeFile("/app/" + f, src);
+    }
+    py.runPython("import sys; sys.path.insert(0, '/app'); import driver");
+    setStatus("Engine ready.", "ok");
+    $("run").disabled = false;
+    run();
+  } catch (e) {
+    setStatus("Failed to start the engine: " + e.message, "err");
+  }
+}
+
+async function run() {
+  $("run").disabled = true;
+  const orders = +$("orders").value, seed = +$("seed").value;
+  setStatus(`Generating ${orders.toLocaleString()} orders with injected abuse, loading into DuckDB, detecting, scoring...`);
+  await new Promise((r) => setTimeout(r, 30));
+  try {
+    const r = JSON.parse(py.globals.get("driver").run(orders, seed));
+    $("k-ev").textContent = r.n_events.toLocaleString();
+    $("k-ep").textContent = r.n_episodes.toLocaleString();
+    $("k-acc").textContent = r.n_accounts.toLocaleString();
+    $("k-t").textContent = r.timings.total_pipeline_s.toFixed(1) + " s";
+    const st = ["generate", "load", "baseline", "graph", "detect", "evaluate"];
+    $("stages").textContent = "Stages: " + st.map((s) => `${s} ${r.timings[s + "_s"].toFixed(2)}s`).join("  /  ") + `. Linked-account clusters found: ${r.n_components}.`;
+    $("eval").innerHTML = r.eval.map((e) => `<tr>
+      <td>${NAME[e.detector] || e.detector}</td><td>${e.episodes}</td><td>${e.alerts}</td><td>${e.caught}</td><td style="color:${e.missed ? "var(--warn)" : "var(--text)"}">${e.missed}</td>
+      <td>${pct(e.precision)}</td><td>${pct(e.recall)}</td>
+      <td><div style="display:flex;gap:8px;align-items:center;justify-content:flex-end">${pct(e.f1)}<div class="bar"><i style="width:${(e.f1 || 0) * 100}%"></i></div></div></td></tr>`).join("");
+    const d = r.delta;
+    $("delta").innerHTML = `<div class="delta">
+      <div class="box"><div class="tag">Single-account detector</div><div class="big">${d.caught_by_single_account_detector} / ${d.n_cross_account_episodes}</div><div class="note">recall ${pct(d.recall_single_account)}</div></div>
+      <div class="box win"><div class="tag">With the account graph</div><div class="big" style="color:var(--good)">${d.caught_by_graph_detector} / ${d.n_cross_account_episodes}</div><div class="note">recall ${pct(d.recall_graph)}, +${d.delta_episodes} episodes</div></div></div>`;
+    $("alerts").innerHTML = r.sample_alerts.map((a) => `<tr>
+      <td>${NAME[a.detector] || a.detector}</td><td>${a.trader_id === "-1" ? "linked cluster" : "T" + a.trader_id}</td><td>A${a.account_id}</td><td>${a.instrument}</td>
+      <td>${a.window_start.slice(0, 19)} +${Math.round((new Date(a.window_end.slice(0, 23)) - new Date(a.window_start.slice(0, 23))) / 1000)}s</td><td>${a.n_raw_hits}</td></tr>`).join("");
+    setStatus(`Done. ${r.n_events.toLocaleString()} events scanned in ${r.timings.total_pipeline_s.toFixed(1)} s.`, "ok");
+  } catch (e) {
+    setStatus("Error: " + e.message, "err");
+  }
+  $("run").disabled = false;
+}
+
+$("run").addEventListener("click", run);
+boot();
+</script>
+</body>
+</html>

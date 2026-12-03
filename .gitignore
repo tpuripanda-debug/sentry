@@ -14,3 +14,5 @@ venv/
 dist/
 build/
 .env
+web/dist/
+.vercel
