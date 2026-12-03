@@ -1,5 +1,7 @@
 # Sentry — Post-Trade Surveillance & Market-Abuse Detection
 
+**Live demo:** https://tpuripanda-sentry.vercel.app runs the full pipeline (generate, DuckDB load, baselines, graph, detectors, evaluation) in the browser via Pyodide at a smaller scale (about 220k events). Source for the page is in `web/`.
+
 A from-scratch post-trade surveillance pipeline: a synthetic order-event
 generator with injected, labelled abuse episodes; four detectors built
 mainly as SQL over DuckDB window functions with per-trader/per-instrument
